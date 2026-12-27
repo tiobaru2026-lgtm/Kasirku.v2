@@ -25,12 +25,12 @@ jobs:
       - name: Check uploaded ZIP
         shell: bash
         run: |
-          if [ ! -f "KasirKu-Android-v2.zip" ]; then
+          if [ ! -f "KasirKu-Android-v2-fixed.zip." ]; then
             echo "ERROR: KasirKu-Android-v2.zip tidak ditemukan di root repository."
             echo "Upload ZIP dengan nama persis KasirKu-Android-v2.zip."
             exit 1
           fi
-          unzip -t "KasirKu-Android-v2.zip"
+          unzip -t "KasirKu-Android-v2-fixed.zip."
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
