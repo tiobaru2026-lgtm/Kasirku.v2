@@ -15,7 +15,7 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -27,9 +27,8 @@ jobs:
         run: |
           ZIP_FILE="$(find . -type f -iname '*kasirku*.zip' -not -path './.git/*' -print -quit)"
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Tidak menemukan ZIP dengan nama yang mengandung 'KasirKu'."
-            echo "File yang ada di repository:"
-            find . -maxdepth 4 -type f | sort
+            echo "ERROR: ZIP KasirKu tidak ditemukan di repository."
+            find . -maxdepth 5 -type f | sort
             exit 1
           fi
           echo "ZIP ditemukan: $ZIP_FILE"
@@ -46,6 +45,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+        continue-on-error: true
 
       - name: Extract and locate project
         id: project
@@ -56,29 +58,41 @@ jobs:
           unzip -q "${{ steps.archive.outputs.file }}" -d "$DEST"
           PACKAGE_JSON="$(find "$DEST" -type f -name package.json -print -quit)"
           if [ -z "$PACKAGE_JSON" ]; then
-            echo "ERROR: package.json tidak ditemukan di dalam ZIP."
+            echo "ERROR: package.json tidak ditemukan di ZIP."
             find "$DEST" -maxdepth 5 -type f | sort
             exit 1
           fi
           PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
-          for REQUIRED in capacitor.config.ts www/index.html src/cloud.js scripts/patch_android_manifest.py; do
-            if [ ! -e "$PROJECT_DIR/$REQUIRED" ]; then
-              echo "ERROR: File/folder wajib tidak ditemukan: $REQUIRED"
-              echo "Isi folder proyek:"
-              find "$PROJECT_DIR" -maxdepth 3 -type f | sort
+          for REQUIRED in www/index.html src/cloud.js scripts/patch_android_manifest.py; do
+            if [ ! -f "$PROJECT_DIR/$REQUIRED" ]; then
+              echo "ERROR: File wajib tidak ditemukan: $REQUIRED"
+              find "$PROJECT_DIR" -maxdepth 4 -type f | sort
               exit 1
             fi
           done
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "Proyek ditemukan: $PROJECT_DIR"
 
+      - name: Replace TypeScript Capacitor config with JSON config
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          rm -f capacitor.config.ts capacitor.config.js capacitor.config.mjs
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.kasirku.app",
+            "appName": "KasirKu",
+            "webDir": "www",
+            "android": {
+              "allowMixedContent": false
+            }
+          }
+          JSON
+          echo "Capacitor JSON config dibuat; konfigurasi TypeScript lama dihapus."
+
       - name: Install npm dependencies
         working-directory: ${{ steps.project.outputs.dir }}
         run: npm install --no-audit --no-fund
-
-      - name: Install TypeScript for Capacitor config
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: npm install --save-dev typescript --no-audit --no-fund
 
       - name: Build cloud JavaScript
         working-directory: ${{ steps.project.outputs.dir }}
