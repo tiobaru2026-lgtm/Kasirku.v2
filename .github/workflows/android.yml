@@ -6,7 +6,7 @@ on:
     branches:
       - main
     paths:
-      - 'KasirKu-Android-v2.zip'
+      - 'KasirKu-Android-v2-fixed.zip.'
       - '.github/workflows/android.yml'
 
 permissions:
