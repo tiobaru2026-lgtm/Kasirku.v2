@@ -1,148 +1,79 @@
+
 name: Build KasirKu APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
     paths:
       - '**.zip'
       - '.github/workflows/build-apk.yml'
 
-permissions:
-  contents: read
-
 jobs:
   build:
-    name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find KasirKu archive
-        id: archive
-        shell: bash
+      - name: Find and extract KasirKu ZIP
         run: |
-          ZIP_FILE="$(find . -type f -iname '*kasirku*.zip' -not -path './.git/*' -print | head -n 1)"
-          if [ -z "$ZIP_FILE" ]; then
-            echo 'Tidak menemukan ZIP KasirKu di repository.'
-            find . -maxdepth 4 -type f -print
+          ZIP=$(find . -type f -iname '*kasirku*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "ZIP KasirKu tidak ditemukan"
             exit 1
           fi
-          unzip -t "$ZIP_FILE"
-          echo "file=$ZIP_FILE" >> "$GITHUB_OUTPUT"
+          mkdir project
+          unzip -q "$ZIP" -d project
 
-      - name: Set up Java 21
+      - name: Locate project
+        run: |
+          PKG=$(find project -name package.json | head -n 1)
+          if [ -z "$PKG" ]; then
+            echo "package.json tidak ditemukan"
+            exit 1
+          fi
+          cd "$(dirname "$PKG")"
+          echo "PROJECT_DIR=$PWD" >> "$GITHUB_ENV"
+
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Restore stable Android debug signing key
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: kasirku-android-debug-keystore-v1
-
-      - name: Create debug signing key if missing and print SHA-1
-        id: fingerprint
-        shell: bash
-        run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -keypass android \
-              -alias androiddebugkey \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA -keysize 2048 -validity 10000
-          fi
-          keytool -list -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey | tee "$RUNNER_TEMP/kasirku-debug-certificate.txt"
-          SHA1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | awk -F': ' '/SHA1:/{print $2; exit}')"
-          if [ -z "$SHA1" ]; then
-            echo "Gagal membaca SHA-1 dari debug keystore."
-            exit 1
-          fi
-          echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
-          echo ""
-          echo "KASIRKU DEBUG SHA-1: $SHA1"
-          echo "Tambahkan nilai ini ke Firebase > Project settings > Your apps > SHA certificate fingerprints."
-
-      - name: Set up Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Extract project
-        id: project
-        shell: bash
+      - name: Build Android APK
         run: |
-          DEST="$RUNNER_TEMP/kasirku"
-          mkdir -p "$DEST"
-          unzip -q "${{ steps.archive.outputs.file }}" -d "$DEST"
-          PKG="$(find "$DEST" -type f -name package.json -print -quit)"
-          test -n "$PKG" || { echo 'package.json tidak ditemukan'; exit 1; }
-          DIR="$(dirname "$PKG")"
-          test -f "$DIR/www/index.html" || { echo 'www/index.html tidak ditemukan'; exit 1; }
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-
-      - name: Use JSON Capacitor config
-        working-directory: ${{ steps.project.outputs.dir }}
-        shell: bash
-        run: |
-          rm -f capacitor.config.ts capacitor.config.js capacitor.config.mjs
-          cat > capacitor.config.json <<'JSON'
+          cd "$PROJECT_DIR"
+          rm -f capacitor.config.ts
+          cat > capacitor.config.json <<'EOF'
           {
             "appId": "com.kasirku.app",
             "appName": "KasirKu",
             "webDir": "www"
           }
-          JSON
-
-      - name: Install dependencies
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: npm install --no-audit --no-fund
-
-      - name: Build cloud bundle
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: npm run build:cloud
-
-      - name: Add Android platform
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: npx cap add android
-
-      - name: Sync Android
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: npx cap sync android
-
-      - name: Patch Android manifest
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: python3 scripts/patch_android_manifest.py
-
-      - name: Build debug APK
-        working-directory: ${{ steps.project.outputs.dir }}/android
-        run: |
+          EOF
+          npm install
+          npm run build:cloud
+          npx cap add android
+          npx cap sync android
+          if [ -f scripts/patch_android_manifest.py ]; then
+            python3 scripts/patch_android_manifest.py
+          fi
+          cd android
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
-
-      - name: Save debug certificate information
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: KasirKu-debug-SHA1
-          path: ${{ runner.temp }}/kasirku-debug-certificate.txt
-          if-no-files-found: warn
-          retention-days: 14
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: KasirKu-debug-APK
-          path: ${{ steps.project.outputs.dir }}/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
