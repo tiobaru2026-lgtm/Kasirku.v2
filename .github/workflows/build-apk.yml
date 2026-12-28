@@ -4,40 +4,42 @@ name: Build KasirKu APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
-    paths:
-      - '**.zip'
-      - '.github/workflows/build-apk.yml'
+    branches: [main, master]
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find and extract KasirKu ZIP
+      - name: Extract ZIP
         run: |
+          mkdir -p project
           ZIP=$(find . -type f -iname '*kasirku*.zip' | head -n 1)
           if [ -z "$ZIP" ]; then
             echo "ZIP KasirKu tidak ditemukan"
+            find . -maxdepth 3 -type f
             exit 1
           fi
-          mkdir project
-          unzip -q "$ZIP" -d project
+          unzip -o "$ZIP" -d project
 
-      - name: Locate project
+      - name: Find package.json
         run: |
-          PKG=$(find project -name package.json | head -n 1)
+          echo "Isi folder hasil ekstrak:"
+          find project -maxdepth 6 -type f | head -200
+
+          PKG=$(find project -type f -name package.json | head -n 1)
+
           if [ -z "$PKG" ]; then
-            echo "package.json tidak ditemukan"
+            echo "package.json benar-benar tidak ada di ZIP."
             exit 1
           fi
-          cd "$(dirname "$PKG")"
-          echo "PROJECT_DIR=$PWD" >> "$GITHUB_ENV"
+
+          DIR=$(dirname "$PKG")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Ditemukan: $PKG"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -50,10 +52,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build Android APK
+      - name: Build APK
         run: |
           cd "$PROJECT_DIR"
+
           rm -f capacitor.config.ts
+
           cat > capacitor.config.json <<'EOF'
           {
             "appId": "com.kasirku.app",
@@ -61,13 +65,16 @@ jobs:
             "webDir": "www"
           }
           EOF
+
           npm install
           npm run build:cloud
           npx cap add android
           npx cap sync android
+
           if [ -f scripts/patch_android_manifest.py ]; then
             python3 scripts/patch_android_manifest.py
           fi
+
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
